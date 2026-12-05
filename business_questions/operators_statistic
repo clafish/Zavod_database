@@ -1,0 +1,9 @@
+SELECT o.name AS operator_no,
+       extract(year from pr.recorded_at)::int AS year,
+       COUNT (*) AS records,
+       SUM(pr.qty) AS produced_qty
+       
+FROM production_record pr
+JOIN operators o ON o.operator_id = pr.operator_id
+GROUP BY operator_no, year
+ORDER BY year, produced_qty DESC

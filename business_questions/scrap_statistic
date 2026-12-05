@@ -1,0 +1,10 @@
+SELECT co.product_name,
+       SUM(pc.accepted_qty)                     AS accepted_qty,
+       SUM(pc.scrapped_qty)                     AS scrapped_qty,
+       ROUND(100.0 * SUM(pc.scrapped_qty) / NULLIF(SUM(pc.accepted_qty + pc.scrapped_qty), 0), 1) AS scrap_pct
+FROM production_completion pc
+JOIN production_order po   ON po.production_order_id = pc.production_order_id
+JOIN schemas s       ON s.schema_id = po.schema_id
+JOIN customer_order co     ON co.customer_order_id = s.customer_order_id
+GROUP BY co.product_name
+ORDER BY scrap_pct DESC
