@@ -1,7 +1,6 @@
 BEGIN;
 
 SELECT 1 FROM customer_order WHERE customer_order_id = 101 FOR UPDATE;
-LOCK TABLE production_order IN SHARE ROW EXCLUSIVE MODE;
 
 WITH order_info AS
 (
@@ -16,12 +15,18 @@ WHERE co.customer_order_id = 101 and
       s.is_locked
 ORDER BY s.version_no DESC
 LIMIT 1
+),
+
+new_id AS (
+    SELECT nextval(pg_get_serial_sequence('production_order', 'production_order_id')) AS id
 )
 
-INSERT INTO production_order (schema_id, root_order_id, order_num, planned_qty)
-SELECT oi.schema_id,
+INSERT INTO production_order (production_order_id, schema_id, root_order_id, order_num, planned_qty)
+OVERRIDING SYSTEM VALUE
+SELECT new_id.id,
+       oi.schema_id,
        NULL,
-       (SELECT coalesce(max(order_num::int), 100) + 1
+       new_id.id::text,
        FROM production_order
        WHERE root_order_id IS NULL)::text,
        oi.ordered_qty

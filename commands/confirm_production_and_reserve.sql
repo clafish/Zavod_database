@@ -79,6 +79,7 @@ reserved as (
     FROM confirmed as c
     CROSS JOIN can_be_reserved as cb
     WHERE c.status = 'confirmed'
+    RETURNING material_id, reserved_qty
 )
 
 UPDATE materials as m

@@ -13,10 +13,10 @@ FROM new_schema
 CROSS JOIN (VALUES (1, 8),     -- Oak board
                    (7, 24),    -- Wood screw
                    (9, 300))   -- Varnish
-           AS m(material_id, qty);
+           AS m(material_id, qty)
 
 UPDATE schemas
 SET is_locked = True
-WHERE schema_id = 42;
+WHERE customer_order_id = 42;
 
 COMMIT;

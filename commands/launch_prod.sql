@@ -30,7 +30,7 @@ ON u.production_order_id = p.production_order_id
 UPDATE customer_order as co
 SET status = 'in_progress'
 FROM customer_id as ci
-WHERE c.customer_order_id = ci.customer_order_id
+WHERE co.customer_order_id = ci.customer_order_id
       AND co.status = 'confirmed';
 
 COMMIT;

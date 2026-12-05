@@ -8,7 +8,7 @@
 --      (same product, same materials and quantities). No new recipes are invented.
 --   2. Runs production for the confirmed customer orders by the model rules:
 --      reserve -> start (full write-off) -> output -> inspection/scrap ->
---      completion -> follow-up order (101_1, 101_2) for scrap or a partial start.
+--      completion -> follow-up order (101_1, 101_2) for scrap.
 --   3. Sets customer_order.status from the result:
 --      done when accepted = ordered_qty, in_progress when a production order
 --      has started, cancelled when its only production order was cancelled.
@@ -38,7 +38,8 @@ DECLARE
     v_src        int[];      -- locked schemas of data.sql (sources for copying)
     v_ops        int;        -- number of operators
     v_insp       int;        -- number of inspectors
-    v_root_no    int := 100; -- counter for root order numbers (101, 102, ...)
+    v_seq        text := pg_get_serial_sequence('production_order', 'production_order_id');
+    v_root_num   text;       -- order_num of the root = its production_order_id
 
     co           record;
     v_src_id     int;
@@ -48,7 +49,7 @@ DECLARE
     v_qty        int;
 
     v_active     boolean;
-    v_outcome    text;       -- done / cancelled / cancel_redo / partial / draft / confirmed / in_progress
+    v_outcome    text;       -- done / cancelled / cancel_redo / draft / confirmed / in_progress
     v_remaining  int;
     v_n          int;        -- 0 = root, 1 = _1, 2 = _2 ...
     v_root_id    int;
@@ -132,23 +133,24 @@ BEGIN
         ELSE
             v_outcome := CASE WHEN random() < 0.03 THEN 'cancelled'
                               WHEN random() < 0.02 THEN 'cancel_redo'
-                              WHEN random() < 0.05 THEN 'partial'
                               ELSE 'done' END;
         END IF;
 
-        v_root_no   := v_root_no + 1;
         v_t         := co.created_at + (1 + floor(random() * 48)) * interval '1 hour';
 
         -- cancelled before start: from draft (no reserve) or from confirmed (reserve returned)
         IF v_outcome IN ('cancelled', 'cancel_redo') THEN
             v_conf := v_t + (1 + floor(random() * 48)) * interval '1 hour';
             IF random() < 0.5 THEN
-                INSERT INTO production_order (schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
-                VALUES (co.schema_id, NULL, v_root_no::text, co.ordered_qty, 'cancelled', NULL);
+                v_po_id := nextval(v_seq);
+                INSERT INTO production_order (production_order_id, schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
+                OVERRIDING SYSTEM VALUE
+                VALUES (v_po_id, co.schema_id, NULL, v_po_id::text, co.ordered_qty, 'cancelled', NULL);
             ELSE
-                INSERT INTO production_order (schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
-                VALUES (co.schema_id, NULL, v_root_no::text, co.ordered_qty, 'cancelled', v_conf)
-                RETURNING production_order_id INTO v_po_id;
+                v_po_id := nextval(v_seq);
+                INSERT INTO production_order (production_order_id, schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
+                OVERRIDING SYSTEM VALUE
+                VALUES (v_po_id, co.schema_id, NULL, v_po_id::text, co.ordered_qty, 'cancelled', v_conf);
                 -- the reservation stays as history; the qty went back to available_qty
                 INSERT INTO production_order_component (production_order_id, material_id, reserved_qty)
                 SELECT v_po_id, material_id, qty_perunit * co.ordered_qty
@@ -161,7 +163,6 @@ BEGIN
             END IF;
 
             -- cancel_redo: a new root order replaces the cancelled one
-            v_root_no := v_root_no + 1;
             v_t := v_conf + (1 + floor(random() * 3)) * interval '1 day';
         END IF;
 
@@ -171,26 +172,26 @@ BEGIN
         v_started   := false;
 
         LOOP
-            v_planned := v_remaining;
-            IF v_n = 0 AND v_outcome = 'partial' AND v_remaining > 1 THEN
-                -- not enough material: start what the scarcest material allows
-                v_planned := greatest(1, floor(v_remaining * (0.4 + random() * 0.4))::int);
-            END IF;
+            v_planned := v_remaining;      -- no partial start: always the full remaining quantity
 
-            v_order_num := CASE WHEN v_n = 0 THEN v_root_no::text ELSE v_root_no || '_' || v_n END;
+            -- root: order_num = its own ID (e.g. 101); follow-up: root number + '_' + n (101_1, 101_2)
+            v_po_id := nextval(v_seq);
+            v_order_num := CASE WHEN v_n = 0 THEN v_po_id::text ELSE v_root_num || '_' || v_n END;
+            IF v_n = 0 THEN v_root_num := v_order_num; END IF;
             v_conf      := v_t + (1 + floor(random() * 3)) * interval '1 day';
 
             -- draft: created, not confirmed yet
             IF v_active AND (v_outcome = 'draft' OR v_conf > v_now) THEN
-                INSERT INTO production_order (schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
-                VALUES (co.schema_id, v_root_id, v_order_num, v_planned, 'draft', NULL);
+                INSERT INTO production_order (production_order_id, schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
+                OVERRIDING SYSTEM VALUE
+                VALUES (v_po_id, co.schema_id, v_root_id, v_order_num, v_planned, 'draft', NULL);
                 EXIT;
             END IF;
 
             -- confirmed: material reserved
-            INSERT INTO production_order (schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
-            VALUES (co.schema_id, v_root_id, v_order_num, v_planned, 'confirmed', v_conf)
-            RETURNING production_order_id INTO v_po_id;
+            INSERT INTO production_order (production_order_id, schema_id, root_order_id, order_num, planned_qty, status, confirmed_at)
+            OVERRIDING SYSTEM VALUE
+            VALUES (v_po_id, co.schema_id, v_root_id, v_order_num, v_planned, 'confirmed', v_conf);
             v_root_id := coalesce(v_root_id, v_po_id);
 
             INSERT INTO production_order_component (production_order_id, material_id, reserved_qty)
@@ -209,17 +210,6 @@ BEGIN
             INSERT INTO consumption_record (production_order_id, material_id, operator_id, qty, recorded_at)
             SELECT v_po_id, material_id, 1 + floor(random() * v_ops)::int, reserved_qty, v_start
             FROM production_order_component WHERE production_order_id = v_po_id;
-
-            -- overconsumption in ~5% of orders: 1-2 extra boards taken from available_qty
-            IF random() < 0.05 THEN
-                INSERT INTO consumption_record (production_order_id, material_id, operator_id, qty, recorded_at)
-                SELECT v_po_id, pc.material_id, 1 + floor(random() * v_ops)::int,
-                       1 + floor(random() * 2)::int, v_start + interval '1 day'
-                FROM production_order_component pc
-                JOIN materials m ON m.material_id = pc.material_id
-                WHERE pc.production_order_id = v_po_id AND m.name LIKE '% board'
-                ORDER BY pc.material_id LIMIT 1;
-            END IF;
 
             -- scrap for this order: ~30% of root orders, ~15% of first follow-ups, none after that
             v_scrap := 0;
@@ -280,10 +270,7 @@ BEGIN
             INSERT INTO production_completion (production_order_id, accepted_qty, scrapped_qty, closed_at, note)
             VALUES (v_po_id, v_acc_sum, v_scr_sum,
                     v_last + (1 + floor(random() * 12)) * interval '1 hour',
-                    CASE WHEN v_scr_sum > 0 AND v_acc_sum + v_scr_sum = v_planned
-                              AND v_remaining - v_acc_sum > 0
-                         THEN 'Shortfall covered by follow-up order'
-                         WHEN v_planned < v_remaining THEN 'Partial start: not enough material'
+                    CASE WHEN v_scr_sum > 0 THEN 'Shortfall covered by follow-up order'
                          ELSE NULL END);
             UPDATE production_order SET status = 'done' WHERE production_order_id = v_po_id;
 
@@ -306,27 +293,17 @@ BEGIN
     END LOOP;
 
     ------------------------------------------------------------------
-    -- 4. Active reserves and overconsumption reduce the free stock
+    -- 4. Active reserves reduce the free stock
     ------------------------------------------------------------------
     UPDATE materials m
     SET available_qty = m.available_qty - x.used
     FROM (
-        SELECT material_id, sum(qty) AS used FROM (
-            -- reserves of orders that are confirmed or running
-            SELECT pc.material_id, pc.reserved_qty AS qty
-            FROM production_order_component pc
-            JOIN production_order po ON po.production_order_id = pc.production_order_id
-            WHERE po.status IN ('confirmed', 'in_progress')
-            UNION ALL
-            -- extra write-offs above the reserve of running orders
-            SELECT cr.material_id, cr.qty - pc.reserved_qty
-            FROM (SELECT production_order_id, material_id, sum(qty) AS qty
-                  FROM consumption_record GROUP BY 1, 2) cr
-            JOIN production_order_component pc USING (production_order_id, material_id)
-            JOIN production_order po ON po.production_order_id = cr.production_order_id
-            WHERE po.status = 'in_progress' AND cr.qty > pc.reserved_qty
-        ) t
-        GROUP BY material_id
+        -- reserves of orders that are confirmed or running
+        SELECT pc.material_id, sum(pc.reserved_qty) AS used
+        FROM production_order_component pc
+        JOIN production_order po ON po.production_order_id = pc.production_order_id
+        WHERE po.status IN ('confirmed', 'in_progress')
+        GROUP BY pc.material_id
     ) x
     WHERE x.material_id = m.material_id;
 END $$;
