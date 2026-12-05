@@ -3,7 +3,7 @@ BEGIN;
 with new_schema AS
 (
 INSERT INTO schemas (customer_order_id, name)
-VALUES (42, 'Oak table - order 42');
+VALUES (42, 'Oak table - order 42')
 RETURNING schema_id
 )
 
@@ -13,7 +13,7 @@ FROM new_schema
 CROSS JOIN (VALUES (1, 8),     -- Oak board
                    (7, 24),    -- Wood screw
                    (9, 300))   -- Varnish
-           AS m(material_id, qty)
+           AS m(material_id, qty);
 
 UPDATE schemas
 SET is_locked = True

@@ -36,11 +36,11 @@ INSERT INTO scrap_record (inspection_id, reason, qty)
 SELECT inspect.inspection_id,
        :'NOTE',
        s.scrap
-FROM inspect (SELECT inspect.inspection_id,
-                 (SELECT qty FROM production_record
-                  WHERE production_order_id = :production_orderID
-                  ORDER BY recorded_at DESC LIMIT 1) - inspect.accepted_qty AS scrap
-                  FROM inspect) AS s
+FROM (SELECT s.inspection_id,
+         (SELECT qty FROM production_record
+          WHERE production_order_id = :production_orderID
+          ORDER BY recorded_at DESC LIMIT 1) - inspect.accepted_qty AS scrap
+          FROM inspect) AS s
 WHERE s.scrap > 0;
 
 COMMIT;

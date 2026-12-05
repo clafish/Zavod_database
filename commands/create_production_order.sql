@@ -27,8 +27,6 @@ SELECT new_id.id,
        oi.schema_id,
        NULL,
        new_id.id::text,
-       FROM production_order
-       WHERE root_order_id IS NULL)::text,
        oi.ordered_qty
 FROM order_info as oi
 WHERE NOT EXISTS (

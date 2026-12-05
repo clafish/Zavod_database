@@ -8,7 +8,7 @@ WITH total AS
     SELECT :ID as production_order_id,
            (SELECT SUM(qty) FROM production_record WHERE production_order_id = :ID) as produced,
            (SELECT COUNT(production_record_id) FROM production_record WHERE production_order_id = :ID) as num_prod,
-           (SELECT COUNT(inspection_id) FROM inspection WHERE production_order_id = :ID)) as num_insp,
+           (SELECT COUNT(inspection_id) FROM inspection WHERE production_order_id = :ID) as num_insp,
            (SELECT SUM(accepted_qty) FROM inspection WHERE production_order_id = :ID) as accepted,
            (SELECT COALESCE(SUM(qty), 0)
            FROM scrap_record as sr
