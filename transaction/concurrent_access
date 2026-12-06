@@ -1,0 +1,266 @@
+-- DELETE FROM production_order_component
+--  WHERE production_order_id IN (SELECT production_order_id FROM production_order
+--                                WHERE order_num IN ('111111', '222222'));
+-- DELETE FROM production_order WHERE order_num IN ('111111', '222222');
+-- DELETE FROM schema_materials WHERE schema_id IN (SELECT schema_id FROM schemas WHERE name = 'Good schema');
+-- DELETE FROM schemas WHERE name = 'Good schema';
+-- DELETE FROM customer_order WHERE product_name = 'Krislo Procrastynator';
+-- DELETE FROM customers WHERE name = 'Marta Kaminska';
+-- DELETE FROM materials WHERE name IN ('oak_bar', 'velvet_fabric');
+
+
+INSERT INTO materials (name, unit, available_qty)
+VALUES ('oak_bar', 'pcs', 40), ('velvet_fabric', 'mm', 8000);
+
+INSERT INTO customers (name) VALUES ('Marta Kaminska');
+
+INSERT INTO customer_order (customer_id, product_name, ordered_qty, accepted_at, status)
+SELECT customer_id, 'Krislo Procrastynator', 13, now(), 'confirmed'
+FROM customers WHERE name = 'Marta Kaminska';
+
+-- заблокована схема: на 1 крісло 4 ніжки і 800 мм тканини
+INSERT INTO schemas (customer_order_id, name, version_no, is_locked)
+SELECT customer_order_id, 'Good schema', 1, true
+FROM customer_order WHERE product_name = 'Krislo Procrastynator';
+
+INSERT INTO schema_materials (schema_id, material_id, qty_perunit)
+SELECT s.schema_id, m.material_id, v.q
+FROM schemas s
+CROSS JOIN (VALUES ('oak_bar', 4), ('velvet_fabric', 800)) AS v(t, q)
+JOIN materials m ON m.name = v.t
+WHERE s.name = 'Good schema';
+
+--   111111 на 5 шт -> потрібно 20 ніжок і 4000 мм тканини (T1)
+--   222222 на 8 шт -> потрібно 32 ніжки і 6400 мм тканини (T2)
+
+INSERT INTO production_order (schema_id, order_num, planned_qty)
+SELECT s.schema_id, v.n, v.q
+FROM schemas s
+CROSS JOIN (VALUES ('111111', 5), ('222222', 8)) AS v(n, q)
+WHERE s.name = 'Good schema';
+
+SELECT '=== STATE BEFORE ===' AS info;
+SELECT name, available_qty
+FROM materials
+WHERE name IN ('oak_bar', 'velvet_fabric')
+ORDER BY material_id;                                             -- oak_bar 40, velvet_fabric 8000
+
+
+
+
+-- SELECT production_order_id AS po_id FROM production_order WHERE order_num = '111111' \gset
+-- SELECT production_order_id AS po_id FROM production_order WHERE order_num = '222222' \gset
+
+-- 1. (transaction a)
+BEGIN;
+
+SELECT m.material_id
+FROM materials m
+JOIN schema_materials sm ON sm.material_id = m.material_id
+JOIN production_order po ON po.schema_id = sm.schema_id
+WHERE po.production_order_id = :po_id
+ORDER BY m.material_id
+FOR UPDATE OF m;
+
+
+-- 2. (transaction b) очікуємо на соmmit першої транзакції, бо нею заблокували рядки
+BEGIN;
+
+SELECT m.material_id
+FROM materials m
+JOIN schema_materials sm ON sm.material_id = m.material_id
+JOIN production_order po ON po.schema_id = sm.schema_id
+WHERE po.production_order_id = :po_id
+ORDER BY m.material_id
+FOR UPDATE OF m;
+
+
+-- 3. (transaction a) кількості вистачає
+WITH schem AS (
+    SELECT schema_id
+    FROM production_order
+    WHERE production_order_id = :po_id
+),
+
+customer_id AS (
+    SELECT customer_order_id,
+            is_locked
+    FROM schemas
+    WHERE schema_id = (SELECT * FROM schem)
+),
+
+customer_status AS (
+    SELECT ci.customer_order_id,
+            ci.is_locked,
+            co.status
+    FROM customer_id as ci
+    LEFT JOIN customer_order as co
+    ON ci.customer_order_id = co.customer_order_id
+),
+
+materials_needed AS
+(
+    SELECT s.schema_id,
+           sm.material_id,
+           sm.qty_perunit
+    FROM schem as s
+    LEFT JOIN schema_materials as sm
+    ON s.schema_id = sm.schema_id
+),
+
+can_be_reserved AS
+(
+    SELECT mn.material_id,
+           mn.qty_perunit * po.planned_qty as needed_for_proj,
+           mn.qty_perunit * po.planned_qty <= m.available_qty as enough
+    FROM materials_needed as mn
+    JOIN production_order as po
+    ON mn.schema_id = po.schema_id
+    AND po.production_order_id = :po_id
+    JOIN materials as m
+    ON mn.material_id = m.material_id
+),
+
+all_enough AS
+(
+    SELECT bool_and(enough) as ok
+    FROM can_be_reserved
+),
+
+confirmed as
+(
+    UPDATE production_order
+    SET status = 'confirmed',
+        confirmed_at = current_timestamp
+    FROM customer_status as cs, all_enough as ae
+    WHERE production_order_id = :po_id and
+          production_order.status = 'draft' and
+          cs.status IN ('confirmed', 'in_progress') and
+          cs.is_locked = true and
+          ae.ok = true
+RETURNING production_order_id, production_order.status
+),
+
+reserved as (
+    INSERT INTO production_order_component (production_order_id, material_id, reserved_qty)
+    SELECT c.production_order_id, cb.material_id, cb.needed_for_proj
+    FROM confirmed as c
+    CROSS JOIN can_be_reserved as cb
+    WHERE c.status = 'confirmed'
+    RETURNING material_id, reserved_qty
+)
+
+UPDATE materials as m
+SET available_qty = m.available_qty - r.reserved_qty
+FROM reserved as r
+WHERE m.material_id = r.material_id
+RETURNING m.material_id, m.available_qty;   -- oak_bar 20, velvet_fabric 4000
+
+-- 4. (transaction a)
+COMMIT;
+
+
+-- 5. (transaction b) попередній запит дав відповідь, перевіряємо можливість виконання замовлення
+WITH schem AS (
+    SELECT schema_id
+    FROM production_order
+    WHERE production_order_id = :po_id
+),
+
+customer_id AS (
+    SELECT customer_order_id,
+            is_locked
+    FROM schemas
+    WHERE schema_id = (SELECT * FROM schem)
+),
+
+customer_status AS (
+    SELECT ci.customer_order_id,
+            ci.is_locked,
+            co.status
+    FROM customer_id as ci
+    LEFT JOIN customer_order as co
+    ON ci.customer_order_id = co.customer_order_id
+),
+
+materials_needed AS
+(
+    SELECT s.schema_id,
+           sm.material_id,
+           sm.qty_perunit
+    FROM schem as s
+    LEFT JOIN schema_materials as sm
+    ON s.schema_id = sm.schema_id
+),
+
+can_be_reserved AS
+(
+    SELECT mn.material_id,
+           mn.qty_perunit * po.planned_qty as needed_for_proj,
+           mn.qty_perunit * po.planned_qty <= m.available_qty as enough
+    FROM materials_needed as mn
+    JOIN production_order as po
+    ON mn.schema_id = po.schema_id
+    AND po.production_order_id = :po_id
+    JOIN materials as m
+    ON mn.material_id = m.material_id
+),
+
+all_enough AS
+(
+    SELECT bool_and(enough) as ok
+    FROM can_be_reserved
+),
+
+confirmed as
+(
+    UPDATE production_order
+    SET status = 'confirmed',
+        confirmed_at = current_timestamp
+    FROM customer_status as cs, all_enough as ae
+    WHERE production_order_id = :po_id and
+          production_order.status = 'draft' and
+          cs.status IN ('confirmed', 'in_progress') and
+          cs.is_locked = true and
+          ae.ok = true
+RETURNING production_order_id, production_order.status
+),
+
+reserved as (
+    INSERT INTO production_order_component (production_order_id, material_id, reserved_qty)
+    SELECT c.production_order_id, cb.material_id, cb.needed_for_proj
+    FROM confirmed as c
+    CROSS JOIN can_be_reserved as cb
+    WHERE c.status = 'confirmed'
+    RETURNING material_id, reserved_qty
+)
+
+UPDATE materials as m
+SET available_qty = m.available_qty - r.reserved_qty
+FROM reserved as r
+WHERE m.material_id = r.material_id
+RETURNING m.material_id, m.available_qty;   -- очікується: 0 рядків
+
+-- 6. (transaction b) завершуємо. змін немає, замовлення 222222 лишається draft.
+COMMIT;
+
+
+---------------------- РЕЗУЛЬТАТ ----------------------
+
+SELECT '=== STATE AFTER ===' AS info;
+SELECT name, available_qty
+FROM materials
+WHERE name IN ('oak_bar', 'velvet_fabric')
+ORDER BY material_id;            
+
+SELECT order_num, status, confirmed_at
+FROM production_order
+WHERE order_num IN ('111111', '222222')
+ORDER BY order_num;                           -- 111111 confirmed, 222222 draft
+
+SELECT po.order_num, m.name, c.reserved_qty
+FROM production_order_component c
+JOIN production_order po ON po.production_order_id = c.production_order_id
+JOIN materials m         ON m.material_id = c.material_id
+WHERE po.order_num IN ('111111', '222222')
+ORDER BY po.order_num, m.name;               -- лише 111111: oak_bar 20, velvet_fabric 4000

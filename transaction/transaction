@@ -1,13 +1,13 @@
 
-DELETE FROM production_order_component
- WHERE production_order_id IN (SELECT production_order_id FROM production_order
-                               WHERE order_num IN ('99998', '99999'));
-DELETE FROM production_order WHERE order_num IN ('99998', '99999');
-DELETE FROM schema_materials WHERE schema_id IN (SELECT schema_id FROM schemas WHERE name = 'The best schema');
-DELETE FROM schemas WHERE name = 'The best schema';
-DELETE FROM customer_order WHERE product_name = 'Pidstavochka for laptop';
-DELETE FROM customers WHERE name = 'Vladyslav Rudenko';
-DELETE FROM materials WHERE name IN ('blue_paint', 'board');
+-- DELETE FROM production_order_component
+--  WHERE production_order_id IN (SELECT production_order_id FROM production_order
+--                                WHERE order_num IN ('99998', '99999'));
+-- DELETE FROM production_order WHERE order_num IN ('99998', '99999');
+-- DELETE FROM schema_materials WHERE schema_id IN (SELECT schema_id FROM schemas WHERE name = 'The best schema');
+-- DELETE FROM schemas WHERE name = 'The best schema';
+-- DELETE FROM customer_order WHERE product_name = 'Pidstavochka for laptop';
+-- DELETE FROM customers WHERE name = 'Vladyslav Rudenko';
+-- DELETE FROM materials WHERE name IN ('blue_paint', 'board');
 
 -- додаємо нові матеріали для унікального замовлення
 INSERT INTO materials (name, unit, available_qty)
@@ -196,7 +196,7 @@ SELECT order_num, status, confirmed_at
 FROM production_order
 WHERE order_num IN ('99998', '99999')
 ORDER BY order_num;  
-                                          
+
 SELECT po.order_num, m.name, c.reserved_qty
 FROM production_order_component c
 JOIN production_order po ON po.production_order_id = c.production_order_id
