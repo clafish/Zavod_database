@@ -1,5 +1,16 @@
+
+DELETE FROM production_order_component
+ WHERE production_order_id IN (SELECT production_order_id FROM production_order
+                               WHERE order_num IN ('99998', '99999'));
+DELETE FROM production_order WHERE order_num IN ('99998', '99999');
+DELETE FROM schema_materials WHERE schema_id IN (SELECT schema_id FROM schemas WHERE name = 'The best schema');
+DELETE FROM schemas WHERE name = 'The best schema';
+DELETE FROM customer_order WHERE product_name = 'Pidstavochka for laptop';
+DELETE FROM customers WHERE name = 'Vladyslav Rudenko';
+DELETE FROM materials WHERE name IN ('blue_paint', 'board');
+
 -- додаємо нові матеріали для унікального замовлення
-INSERT INTO materials (title, unit, available_qty)
+INSERT INTO materials (name, unit, available_qty)
 VALUES ('blue_paint', 'g', 1000), ('board', 'pcs', 100);
 
 -- додаємо замовника і його замовлення
@@ -18,7 +29,7 @@ INSERT INTO schema_materials (schema_id, material_id, qty_perunit)
 SELECT s.schema_id, m.material_id, v.q
 FROM schemas s
 CROSS JOIN (VALUES ('blue_paint', 100), ('board', 5)) AS v(t, q)
-JOIN materials m ON m.title = v.t
+JOIN materials m ON m.name = v.t
 WHERE s.name = 'The best schema';
 
 
@@ -37,22 +48,23 @@ WHERE s.name = 'The best schema';
 
 -- id замовлення 99998 кладемо у змінну :po_id 
 SELECT production_order_id AS po_id FROM production_order WHERE order_num = '99998' \gset
+SELECT 'State before transaction:' AS info;
 
-SELECT 'Стан до транзакції:' AS info;
-SELECT title, available_qty
+SELECT name, available_qty
 FROM materials
-WHERE title IN ('blue_paint', 'board')
-ORDER BY title; -- blue_paint 1000, board 100
+WHERE name IN ('blue_paint', 'board')
+ORDER BY name; -- blue_paint 1000, board 100
+
 SELECT order_num, status, confirmed_at
 FROM production_order
 WHERE order_num IN ('99998', '99999')
 ORDER BY order_num;                                            -- 99998 draft, confirmed_at порожній
-SELECT po.order_num, m.title, c.reserved_qty
+SELECT po.order_num, m.name, c.reserved_qty
 FROM production_order_component c
 JOIN production_order po ON po.production_order_id = c.production_order_id
-JOIN materials m         ON m.material_id = c.material_id
+JOIN materials m ON m.material_id = c.material_id
 WHERE po.order_num IN ('99998', '99999')
-ORDER BY po.order_num, m.title;                               -- порожньо
+ORDER BY po.order_num, m.name;                               -- порожньо
 
 BEGIN;
 
@@ -146,42 +158,51 @@ RETURNING m.material_id, m.available_qty;
 
 COMMIT;
 
-SELECT 'Стан після коміту:' AS info;
-SELECT title, available_qty
+SELECT 'State after commit:' AS info;
+
+SELECT name, available_qty
 FROM materials
-WHERE title IN ('blue_paint', 'board')
-ORDER BY title; -- blue_paint 500, board 75
+WHERE name IN ('blue_paint', 'board')
+ORDER BY name;                                            -- blue_paint 500, board 75
+
+
 SELECT order_num, status, confirmed_at
 FROM production_order
 WHERE order_num IN ('99998', '99999')
-ORDER BY order_num; -- 99998 confirmed, confirmed_at заповнений
-SELECT po.order_num, m.title, c.reserved_qty
+ORDER BY order_num;                                       -- 99998 confirmed, confirmed_at заповнений
+
+
+SELECT po.order_num, m.name, c.reserved_qty
 FROM production_order_component c
 JOIN production_order po ON po.production_order_id = c.production_order_id
-JOIN materials m         ON m.material_id = c.material_id
+JOIN materials m ON m.material_id = c.material_id
 WHERE po.order_num IN ('99998', '99999')
-ORDER BY po.order_num, m.title; -- 99998: blue_paint 500, board 25
+ORDER BY po.order_num, m.name;                             -- 99998: blue_paint 500, board 25
 
 
 ---------------------- СЦЕНАРІЙ B: ROLLBACK ----------------------
 
 SELECT production_order_id AS po_id FROM production_order WHERE order_num = '99999' \gset
 
-SELECT 'Стан до транзакції:' AS info;
-SELECT title, available_qty
+SELECT 'State before transaction:' AS info;
+
+SELECT name, available_qty
 FROM materials
-WHERE title IN ('blue_paint', 'board')
-ORDER BY title; -- blue_paint 500, board 75
+WHERE name IN ('blue_paint', 'board')
+ORDER BY name;                                                     -- blue_paint 500, board 75
+
+
 SELECT order_num, status, confirmed_at
 FROM production_order
 WHERE order_num IN ('99998', '99999')
-ORDER BY order_num;                                                 -- 99999 draft
-SELECT po.order_num, m.title, c.reserved_qty
+ORDER BY order_num;  
+                                          
+SELECT po.order_num, m.name, c.reserved_qty
 FROM production_order_component c
 JOIN production_order po ON po.production_order_id = c.production_order_id
-JOIN materials m         ON m.material_id = c.material_id
+JOIN materials m ON m.material_id = c.material_id
 WHERE po.order_num IN ('99998', '99999')
-ORDER BY po.order_num, m.title;                                   -- лише компоненти 99998
+ORDER BY po.order_num, m.name;                                   -- лише компоненти 99998
 
 BEGIN;
 
@@ -192,7 +213,7 @@ JOIN production_order po ON po.schema_id = sm.schema_id
 WHERE po.production_order_id = :po_id
 ORDER BY m.material_id
 FOR UPDATE OF m;
-  -----!!!!!!
+
 WITH schem AS (
     SELECT schema_id
     FROM production_order
@@ -269,19 +290,24 @@ RETURNING m.material_id, m.available_qty;
 -- після помилки транзакція перервана, ROLLBACK її завершує
 ROLLBACK;
 
-SELECT '=== B. СТАН ПІСЛЯ ROLLBACK ===' AS info;
-SELECT title, available_qty
+SELECT 'State after rollback:' AS info;
+
+SELECT name, available_qty
 FROM materials
-WHERE title IN ('blue_paint', 'board')
-ORDER BY title;                                   -- без змін: blue_paint 500, board 75
+WHERE name IN ('blue_paint', 'board')
+ORDER BY name;                                   -- без змін: blue_paint 500, board 75
+
+
 SELECT order_num, status, confirmed_at
 FROM production_order
 WHERE order_num IN ('99998', '99999')
 ORDER BY order_num;                                 -- 99999 лишився draft, confirmed_at порожній
-SELECT po.order_num, m.title, c.reserved_qty
+
+
+SELECT po.order_num, m.name, c.reserved_qty
 FROM production_order_component c
 JOIN production_order po ON po.production_order_id = c.production_order_id
 JOIN materials m         ON m.material_id = c.material_id
 WHERE po.order_num IN ('99998', '99999')
-ORDER BY po.order_num, m.title;                               -- компонентів 99999 немає, лише 99998
+ORDER BY po.order_num, m.name;                               -- компонентів 99999 немає, лише 99998
 
