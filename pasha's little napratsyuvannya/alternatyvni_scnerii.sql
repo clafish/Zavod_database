@@ -1,7 +1,3 @@
-
--- Як запустити:
---   docker compose exec db psql -U prorab -d Zavod_database -v ON_ERROR_STOP=1 -f /commands/alternatyvni_scenarii.sql
-
 -- 1ий сценарій: скасування з confirmed (резерв повертається на склад)
 BEGIN;
 

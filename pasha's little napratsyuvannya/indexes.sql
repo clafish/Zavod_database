@@ -1,8 +1,3 @@
-
--- Як запустить:
---   docker compose exec db psql -U prorab -d Zavod_database -v ON_ERROR_STOP=1 -f /commands/indexes.sql
--- =====================================================================
-
 DROP INDEX IF EXISTS idx_production_order_status;
 DROP INDEX IF EXISTS idx_production_order_schema_id;
 ANALYZE production_order;
