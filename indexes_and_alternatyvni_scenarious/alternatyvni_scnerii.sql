@@ -6,7 +6,7 @@ SELECT co.customer_order_id AS cus_id, po.production_order_id AS po_id
 FROM customer_order co
 JOIN schemas s ON s.customer_order_id = co.customer_order_id
 JOIN production_order po ON po.schema_id = s.schema_id
-WHERE co.status = 'confirmed' AND po.status = 'confirmed'
+WHERE status = 'confirmed' AND status = 'confirmed'
 LIMIT 1;
 
 SELECT m.material_id, m.name, m.available_qty AS before_cancel, pc.reserved_qty
@@ -82,7 +82,7 @@ WHERE co.customer_order_id = (SELECT cus_id FROM tmp_s2)
 RETURNING co.customer_order_id, co.status;
 
 -- статус лишився draft
-SELECT customer_order_id, status FROM customer_order WHERE customer_order_id = :cus_unlocked;
+SELECT customer_order_id, status FROM customer_order WHERE customer_order_id = (SELECT cus_id FROM tmp_s2);
 
 ROLLBACK;
 
