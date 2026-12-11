@@ -6,7 +6,7 @@ SELECT co.customer_order_id AS cus_id, po.production_order_id AS po_id
 FROM customer_order co
 JOIN schemas s ON s.customer_order_id = co.customer_order_id
 JOIN production_order po ON po.schema_id = s.schema_id
-WHERE status = 'confirmed' AND status = 'confirmed'
+WHERE co.status = 'confirmed' AND po.status = 'confirmed'
 LIMIT 1;
 
 SELECT m.material_id, m.name, m.available_qty AS before_cancel, pc.reserved_qty
@@ -50,8 +50,8 @@ WHERE m.material_id = r.material_id
 RETURNING m.material_id, m.name, m.available_qty AS after_cancel;
 
 -- перевірка на cancelled
-SELECT customer_order_id, status FROM customer_order WHERE co.customer_order_id = (SELECT cus_id FROM tmp_s1);
-SELECT production_order_id, status FROM production_order WHERE po.production_order_id = (SELECT po_id FROM tmp_s1);
+SELECT customer_order_id, status FROM customer_order WHERE customer_order_id = (SELECT cus_id FROM tmp_s1);
+SELECT production_order_id, status FROM production_order WHERE production_order_id = (SELECT po_id FROM tmp_s1);
 
 ROLLBACK;
 
